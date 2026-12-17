@@ -228,28 +228,18 @@ public abstract class ProjectGenerator : IProjectGenerator
 
     private void InstallNUnit(string packagesFolder, string projectFilePath)
     {
-        if (IsTargetFrameworkTooOldForNUnit4(_options.TargetFramework))
-        {
-            ExecNuGetInstall("NUnit", packagesFolder, "-Version", "3.14.0"); //Latest major 3 version
-        }
-        else
-        {
-            ExecNuGetInstall("NUnit", packagesFolder);
-        }
+        var isTooOldForNUnit4 = IsTargetFrameworkTooOldForNUnit4(_options.TargetFramework);
+        // Pinned on purpose: NUnit 5 needs a newer System.ValueTuple than the version the generated
+        // project references, so restoring it fails with NU1605.
+        var nunitVersion = isTooOldForNUnit4 ? "3.14.0" : "4.6.1"; //Latest major 3 and 4 versions
 
+        ExecNuGetInstall("NUnit", packagesFolder, "-Version", nunitVersion);
         ExecNuGetInstall("NUnit3TestAdapter", packagesFolder);
 
         var projectChanger = CreateProjectChanger(projectFilePath);
 
-        if (IsTargetFrameworkTooOldForNUnit4(_options.TargetFramework))
-        {
-            InstallNuGetPackage(projectChanger, packagesFolder, "NUnit", packageVersion: "3.14.0", sourcePlatform: "netstandard2.0");
-        }
-        else
-        {
-            InstallNuGetPackage(projectChanger, packagesFolder, "NUnit");
-        }
-
+        InstallNuGetPackage(projectChanger, packagesFolder, "NUnit", packageVersion: nunitVersion,
+            sourcePlatform: isTooOldForNUnit4 ? "netstandard2.0" : "net462");
         InstallNuGetPackage(projectChanger, packagesFolder, "NUnit3TestAdapter", "net35");
         projectChanger.Save();
     }
