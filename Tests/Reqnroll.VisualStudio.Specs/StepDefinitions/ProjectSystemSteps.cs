@@ -355,25 +355,25 @@ public class ProjectSystemSteps : Steps
     }
 
     [When(@"I invoke the ""(.*)"" command by typing ""(.*)""")]
-    public void WhenIInvokeTheCommandByTyping(string commandName, string typedText)
+    public async Task WhenIInvokeTheCommandByTyping(string commandName, string typedText)
     {
-        PerformCommand(commandName, typedText);
+        await PerformCommand(commandName, typedText);
     }
 
     [Given(@"the ""(.*)"" command has been invoked")]
     [When(@"I invoke the ""(.*)"" command")]
-    public void WhenIInvokeTheCommand(string commandName)
+    public async Task WhenIInvokeTheCommand(string commandName)
     {
-        PerformCommand(commandName);
+        await PerformCommand(commandName);
     }
 
     [When(@"I invoke the ""(.*)"" command without waiting for the tag changes")]
-    public void WhenIInvokeTheCommandWithoutWaitingForTagger(string commandName)
+    public async Task WhenIInvokeTheCommandWithoutWaitingForTagger(string commandName)
     {
-        PerformCommand(commandName, waitForTager: false);
+        await PerformCommand(commandName, waitForTager: false);
     }
 
-    private void PerformCommand(string commandName, string parameter = null,
+    private async Task PerformCommand(string commandName, string parameter = null,
         DeveroomEditorCommandTargetKey? commandTargetKey = null, bool waitForTager = true)
     {
         ActionsMock.ResetMock();
@@ -410,7 +410,7 @@ public class ProjectSystemSteps : Steps
                         aggregatorFactoryService,
                         taggerProvider);
                     _invokedCommand.PreExec(_wpfTextView, _invokedCommand.Targets.First());
-                    Wait.For(() => ActionsMock.IsComplete.Should().BeTrue());
+                    await WhenTheCommandIsFinished();
                     return;
                 }
             case "Find Unused Step Definitions":
@@ -420,7 +420,7 @@ public class ProjectSystemSteps : Steps
                         aggregatorFactoryService,
                         taggerProvider);
                     _invokedCommand.PreExec(_wpfTextView, _invokedCommand.Targets.First());
-                    Wait.For(() => ActionsMock.IsComplete.Should().BeTrue());
+                    await WhenTheCommandIsFinished();
                     return;
                 }
             case "Comment":
@@ -550,7 +550,7 @@ public class ProjectSystemSteps : Steps
     }
 
     [When(@"commit the ""([^""]*)"" completion item")]
-    public void WhenCommitTheCompletionItem(string value)
+    public async Task WhenCommitTheCompletionItem(string value)
     {
         EnsureStubCompletionBroker();
         //TODO: select item
@@ -562,7 +562,7 @@ public class ProjectSystemSteps : Steps
         completion.Should().NotBeNull($"There should be a completion item starting with '{value}'");
         completionSet.SelectionStatus =
             new CompletionSelectionStatus(completion, true, true);
-        PerformCommand("Complete", null, CompletionCommandBase.ReturnCommand);
+        await PerformCommand("Complete", null, CompletionCommandBase.ReturnCommand);
     }
 
 
@@ -859,7 +859,7 @@ public class ProjectSystemSteps : Steps
                         break;
                 }
             });
-        WhenIInvokeTheCommand(_commandToInvokeDeferred);
+        await WhenIInvokeTheCommand(_commandToInvokeDeferred);
         await WhenTheCommandIsFinished();
 
         _projectScope.StubIdeScope.AnalyticsTransmitter
@@ -872,7 +872,7 @@ public class ProjectSystemSteps : Steps
     {
         _ideScope.StubWindowManager.RegisterWindowAction<RenameStepViewModel>(
             viewModel => { viewModel.StepText = renamedStep; });
-        PerformCommand(_commandToInvokeDeferred, waitForTager: false);
+        await PerformCommand(_commandToInvokeDeferred, waitForTager: false);
         await WhenTheCommandIsFinished();
 
         _projectScope.StubIdeScope.AnalyticsTransmitter
