@@ -171,6 +171,14 @@ jobs:
         $content = [System.IO.File]::ReadAllText("CHANGELOG.md").Replace("# [vNext]",$newHeading)
         [System.IO.File]::WriteAllText("CHANGELOG.md", $content)
 
+    - name: Release Tooling Tests
+      shell: pwsh
+      run: |
+        pwsh -NoProfile -File ./tools/MarketplaceOidc/MarketplaceOidc.Tests.ps1
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        pwsh -NoProfile -File ./tools/VsixPublisher/VsixPublisher.Tests.ps1
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+
     - name: Restore dependencies
       run: dotnet restore
     - name: Build Connectors
@@ -268,22 +276,83 @@ jobs:
         if-no-files-found: error
         path: "**/*.trx"
         
-  release:
+  # ===========================================================================
+  # Release (manual run on main with deploy_packages and is_production_release;
+  # see RELEASING.md)
+  #
+  #   release-preflight (starts at once; a failure cancels the run)
+  #   build -> tests -> publish -> release-finish
+  # ===========================================================================
+
+  # Runs the pinned VsixPublisher.exe against the Marketplace with an invalid
+  # token (the check vsix-publisher-check.yml runs), so a release whose tool
+  # cannot authenticate stops before anything is approved or published. It
+  # cannot check the real credential, which the Marketplace issues only inside
+  # production_environment.
+  release-preflight:
+    name: Release / Preflight
     runs-on: windows-latest
-    needs: [build, connector-tests, specs-tests]
-    environment: production_environment
-    if: github.ref == 'refs/heads/main' && needs.build.outputs.deploy_packages == 'true'
+    if: github.ref == 'refs/heads/main' && inputs.deploy_packages
+    timeout-minutes: 10
     permissions:
-      # Give the default GITHUB_TOKEN write permission to commit and push the
-      # added or changed files to the repository.
-      contents: write
+      contents: read
+      actions: write # to cancel this run when the check fails
 
     steps:
     - uses: actions/checkout@v4
       with:
-        fetch-depth: 0 # avoid shallow clone git commit
-        ref: ${{ github.head_ref }}
-        ssh-key: ${{secrets.RELEASE_GIT_SSH_KEY}}
+        persist-credentials: false
+        sparse-checkout: |
+          .marketplace
+          tools
+    - name: Check that the pinned VsixPublisher.exe works
+      shell: pwsh
+      run: |
+        # A child process, so the script's own exit code is the one checked (the tool it runs is expected to fail).
+        pwsh -NoProfile -File ./tools/Test-VsixPublisher.ps1
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+    - name: Cancel the run
+      if: failure()
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        Write-Host "::error::Release preflight failed: the release cannot publish to the Visual Studio Marketplace, so this run is cancelled before anything is published."
+        gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+  # Trusted publishing: no Marketplace secret is stored. GitHub gives the job an
+  # OIDC token (id-token: write), which the Marketplace exchanges for a
+  # short-lived credential because a trusted publishing policy on the Reqnroll
+  # publisher names this repository, ci.yml and production_environment.
+  #
+  # tools/MarketplaceOidc does the exchange, because VsixPublisher.exe -oidc
+  # sends it without an api-version and the Marketplace refuses it (VsixPub0047,
+  # https://github.com/microsoft/vsmarketplace/issues/2310).
+  #
+  # tools/VsixPublisher installs a pinned VsixPublisher.exe rather than using the
+  # one in the runner's Visual Studio, which cannot authenticate.
+  #
+  # Safe to re-run: a version the Marketplace already lists is not uploaded again.
+  publish:
+    name: Release / Visual Studio Marketplace
+    runs-on: windows-latest
+    needs: [build, connector-tests, specs-tests, release-preflight]
+    environment: production_environment
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.deploy_packages == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      EXTENSION_ID: Reqnroll.ReqnrollForVisualStudio2022
+      VERSION: ${{ needs.build.outputs.product_version_prefix }}
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: |
+          .marketplace
+          tools
     - uses: actions/download-artifact@v4
       with:
         name: vsix-v${{ needs.build.outputs.product_full_version }}
@@ -299,12 +368,51 @@ jobs:
           throw "Preview releases are currently not supported. (The 'is_production_release' must be set.)"
         }
 
-    - name: Deploy VSIX packages
-      uses: CodingWithCalvin/GHA-VSMarketplacePublisher@v2.0.0
+    - name: Check whether the version is already published
+      id: published
+      shell: pwsh
+      run: ./tools/Test-MarketplaceVersion.ps1 -ExtensionId $env:EXTENSION_ID -Version $env:VERSION
+
+    - name: Publish to the Visual Studio Marketplace
+      if: steps.published.outputs.listed != 'true'
+      shell: pwsh
+      run: |
+        Import-Module ./tools/VsixPublisher/VsixPublisher.psm1
+        $publisher = Install-VsixPublisher -Destination (Join-Path $env:RUNNER_TEMP 'vsixpublisher')
+        Write-Host "VsixPublisher.exe $((Get-Item -LiteralPath $publisher).VersionInfo.FileVersion): $publisher"
+        $payload = (Get-Item "release_packages/Reqnroll.VisualStudio.Package.v$env:VERSION.vsix").FullName
+        $manifest = (Get-Item '.marketplace/publishManifest.json').FullName
+        # A credential from this job's OIDC token, valid for minutes and masked in the log.
+        Import-Module ./tools/MarketplaceOidc/MarketplaceOidc.psm1
+        $credential = Get-MarketplaceCredential -PublisherName (Get-Content -Raw $manifest | ConvertFrom-Json).publisher
+        & $publisher publish -payload $payload -publishManifest $manifest -personalAccessToken $credential
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    # The Marketplace scans an upload before it lists it, so allow it some time.
+    - name: Check that the Marketplace lists the version
+      shell: pwsh
+      run: ./tools/Test-MarketplaceVersion.ps1 -ExtensionId $env:EXTENSION_ID -Version $env:VERSION -TimeoutMinutes 30 -Require
+
+  # Bumps the version, rolls the changelog, tags and creates the GitHub release,
+  # once the Marketplace has the package. It uses the deploy key in
+  # production_environment, so it asks for approval as well.
+  release-finish:
+    name: Release / Tag and update main
+    runs-on: windows-latest
+    needs: [build, publish]
+    environment: production_environment
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.deploy_packages == 'true'
+    permissions:
+      # Give the default GITHUB_TOKEN write permission to commit and push the
+      # added or changed files to the repository.
+      contents: write
+
+    steps:
+    - uses: actions/checkout@v4
       with:
-        marketplace-pat: ${{ secrets.MARKETPLACE_PUBLISH_PAT }}
-        publish-manifest-path: ${{ github.workspace }}/.marketplace/publishManifest.json
-        vsix-path: ${{ github.workspace }}/release_packages/Reqnroll.VisualStudio.Package.v${{ needs.build.outputs.product_version_prefix }}.vsix
+        fetch-depth: 0 # avoid shallow clone git commit
+        ref: ${{ github.head_ref }}
+        ssh-key: ${{secrets.RELEASE_GIT_SSH_KEY}}
 
     - name: Calculate Next Version
       if: needs.build.outputs.is_production_release == 'true'
