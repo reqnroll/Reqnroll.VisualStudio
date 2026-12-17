@@ -18,7 +18,6 @@ public class StubIdeScope : IIdeScope, IDisposable
         CompositeLogger.Add(new DeveroomXUnitLogger(testOutputHelper));
         CompositeLogger.Add(StubLogger);
         Actions = new StubIdeActions(this);
-        VsxStubObjects.Initialize();
 
         SetupFireAndForget();
         SetupFireAndForgetOnBackgroundThread((action, callerName) => BackGroundTasks = BackGroundTasks.Add($"{Interlocked.Increment(ref _taskId)}:{callerName}", action));

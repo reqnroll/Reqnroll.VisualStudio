@@ -40,8 +40,6 @@ public record TaggerSut
 
         var sut = new TaggerSut(projectScope, projectScope.StubIdeScope, tagParser);
 
-        VsxStubObjects.Initialize();
-
         return sut;
     }
 

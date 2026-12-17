@@ -7,14 +7,27 @@ namespace Reqnroll.VisualStudio.VsxStubs;
 
 public class VsxStubObjects
 {
-    public static object GuardedOperations { get; private set; }
-    public static IBufferGraphFactoryService BufferGraphFactoryService { get; private set; }
-    public static ITextBufferFactoryService BufferFactoryService { get; private set; }
+    public static object GuardedOperations { get; }
+    public static IBufferGraphFactoryService BufferGraphFactoryService { get; }
+    public static ITextBufferFactoryService BufferFactoryService { get; }
+
+    // These are shared by tests running in parallel, so they are created once, by the type initializer,
+    // and no test can see a service that has not been wired up yet.
+    static VsxStubObjects()
+    {
+        GuardedOperations =
+            CreateObject<object>(
+                "Microsoft.VisualStudio.Text.Utilities.GuardedOperations, Microsoft.VisualStudio.Platform.VSEditor");
+        BufferGraphFactoryService = CreateObject<IBufferGraphFactoryService>(
+            "Microsoft.VisualStudio.Text.Projection.Implementation.BufferGraphFactoryService, Microsoft.VisualStudio.Platform.VSEditor");
+        SetField(BufferGraphFactoryService, nameof(GuardedOperations), GuardedOperations);
+
+        BufferFactoryService = CreateObject<ITextBufferFactoryService>(
+            "Microsoft.VisualStudio.Text.Implementation.BufferFactoryService, Microsoft.VisualStudio.Platform.VSEditor");
+    }
 
     public static ITextBuffer CreateTextBuffer(string content, string contentType)
     {
-        Initialize();
-
         var stringRebuilder = CallStaticMethod(
             "Microsoft.VisualStudio.Text.Implementation.StringRebuilder, Microsoft.VisualStudio.Platform.VSEditor",
             "Create", content);
@@ -71,18 +84,5 @@ public class VsxStubObjects
         var field = obj.GetType().GetField(fieldName,
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         field.SetValue(obj, value);
-    }
-
-    public static void Initialize()
-    {
-        GuardedOperations =
-            CreateObject<object>(
-                "Microsoft.VisualStudio.Text.Utilities.GuardedOperations, Microsoft.VisualStudio.Platform.VSEditor");
-        BufferGraphFactoryService = CreateObject<IBufferGraphFactoryService>(
-            "Microsoft.VisualStudio.Text.Projection.Implementation.BufferGraphFactoryService, Microsoft.VisualStudio.Platform.VSEditor");
-        SetField(BufferGraphFactoryService, nameof(GuardedOperations), GuardedOperations);
-
-        BufferFactoryService = CreateObject<ITextBufferFactoryService>(
-            "Microsoft.VisualStudio.Text.Implementation.BufferFactoryService, Microsoft.VisualStudio.Platform.VSEditor");
     }
 }
