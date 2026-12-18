@@ -68,6 +68,9 @@ public class GenericOutProcReqnrollConnector : OutProcReqnrollConnector
             _targetFrameworkMoniker.Version.Major >= 10)
         {
             connector = ConnectorNet100;
+            if (_targetFrameworkMoniker.Version.Major > 10)
+                _logger.LogInfo(
+                    $"No dedicated connector for {_targetFrameworkMoniker}, using the .NET 10 connector (rolls forward to the newest installed runtime).");
         }
 
         var connectorsFolder = GetConnectorsFolder();
