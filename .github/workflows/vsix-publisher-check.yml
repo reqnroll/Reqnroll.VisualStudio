@@ -1,0 +1,54 @@
+# ---------------------------------------------------------------------------
+# vsix-publisher-check.yml — whether the pinned VsixPublisher.exe (tools/VsixPublisher) can authenticate to the
+# Visual Studio Marketplace and read a package the way the publish job (ci.yml) runs it.
+#
+# The tool is installed as the publish job installs it (the NuGet package, checked against its pinned SHA-512) and run
+# with a deliberately invalid token and a placeholder package (tools/Test-VsixPublisher.ps1): it must get as far as the
+# Marketplace's refusal of the token, and its own parser must read a vsixmanifest. Nothing is published and no secret
+# is used. It runs when the release tooling changes, on demand, and weekly, so a change on the Marketplace or in
+# NuGet's service fails here and not in a release run.
+#
+# It does not prove that the tool can upload: a version that fails with a valid credential passes this check.
+# ---------------------------------------------------------------------------
+name: VsixPublisher check
+
+on:
+  pull_request:
+    paths:
+      - '.marketplace/publishManifest.json'
+      - 'tools/VsixPublisher/**'
+      - 'tools/Test-VsixPublisher.ps1'
+      - '.github/workflows/vsix-publisher-check.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: VsixPublisher.exe authenticates
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .marketplace
+            tools
+
+      - name: Test the installer
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File ./tools/VsixPublisher/VsixPublisher.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: The pinned tool authenticates and reads a manifest
+        shell: pwsh
+        run: |
+          # A child process, so the script's own exit code is the one checked (the tool it runs is expected to fail).
+          pwsh -NoProfile -File ./tools/Test-VsixPublisher.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
