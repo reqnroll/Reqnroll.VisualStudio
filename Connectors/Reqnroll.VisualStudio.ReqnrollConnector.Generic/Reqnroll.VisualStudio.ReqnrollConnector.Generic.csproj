@@ -16,6 +16,15 @@
     -->
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TargetFramework)'=='net10.0'">
+    <!--
+    The net10.0 connector is also used for projects targeting newer .NET versions (see GenericOutProcReqnrollConnector.GetConnectorPath).
+    It must be hosted on a runtime that is at least as new as the test project, otherwise resolving the assembly
+    references of the test assembly (e.g. System.Runtime 11.0.0.0) fails with FileNotFoundException.
+    -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="dnlib" Version="4.4.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyModel" Version="8.0.2" />
